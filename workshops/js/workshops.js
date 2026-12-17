@@ -586,6 +586,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
             if (uploads && !uploads.classList.contains('hidden-element')) {
                 uploads.querySelectorAll('.custom-file-target').forEach(input => {
                     if (!input.files || input.files.length === 0) missing.push(`Document: ${input.getAttribute('data-label')}`);
+                    else if (!isAllowedUploadFile(input.files[0])) missing.push(`Document: ${input.getAttribute('data-label')} (JPG or PNG picture only)`);
                 });
             }
 
@@ -2280,6 +2281,44 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
             return missing;
         }
 
+        // ---- Uploads: JPG / PNG pictures only ----
+        // Checked when a file is picked (wrong file is removed at once, with
+        // a message), on Next, and again on Submit before anything uploads.
+        const ALLOWED_UPLOAD_EXTENSIONS = ['jpg', 'jpeg', 'png'];
+        const ALLOWED_UPLOAD_TYPES = ['image/jpeg', 'image/jpg', 'image/pjpeg', 'image/png'];
+        const UPLOAD_ACCEPT_ATTR = '.jpg,.jpeg,.png,image/jpeg,image/png';
+        function isAllowedUploadFile(file) {
+            if (!file) return false;
+            const name = String(file.name || '');
+            const dot = name.lastIndexOf('.');
+            const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
+            const type = String(file.type || '').toLowerCase();
+            if (ext) return ALLOWED_UPLOAD_EXTENSIONS.includes(ext) && (!type || ALLOWED_UPLOAD_TYPES.includes(type));
+            return ALLOWED_UPLOAD_TYPES.includes(type);
+        }
+        function uploadTypeMessage(file, label) {
+            const fileName = file && file.name ? `"${file.name}"` : 'This file';
+            return `Only JPG or PNG pictures can be uploaded. ${fileName} is not a JPG or PNG — please choose a clear photo or screenshot of your ${label || 'document'} instead.`;
+        }
+        function wireUploadTypeCheck(container) {
+            container.querySelectorAll('.custom-file-target').forEach(input => {
+                const box = input.closest('.single-upload-box');
+                const note = box ? box.querySelector('.upload-type-error') : null;
+                input.addEventListener('change', () => {
+                    const file = input.files && input.files[0];
+                    if (!file || isAllowedUploadFile(file)) {
+                        if (note) { note.textContent = ''; note.style.display = 'none'; }
+                        return;
+                    }
+                    const msg = uploadTypeMessage(file, input.getAttribute('data-label'));
+                    input.value = '';
+                    if (note) { note.textContent = msg; note.style.display = 'block'; }
+                    alert(msg);
+                });
+            });
+        }
+        // ---- end Uploads: JPG / PNG ----
+
         async function handleCourseSelectionChange() {
             const courseId = Number(document.getElementById('courseSelect').value);
             const container = document.getElementById('dynamicUploadsContainer');
@@ -2509,10 +2548,13 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
                         <div class="single-upload-box">
                             <label>Upload Document #${idx + 1}: <span>${descText} *</span></label>
                             ${exampleImageHtml}
-                            <input type="file" class="file-input custom-file-target" data-label="${descText}" accept="image/*, .pdf" required>
+                            <input type="file" class="file-input custom-file-target" data-label="${descText}" accept="${UPLOAD_ACCEPT_ATTR}" required>
+                            <div style="font-size:12.5px; color:#64748b; font-weight:600;">Accepted files: JPG or PNG pictures only.</div>
+                            <div class="upload-type-error" style="display:none; color:#B91C1C; font-size:13px; font-weight:700; background:#FEF2F2; border:1px solid #FECACA; border-radius:10px; padding:8px 12px;"></div>
                         </div>
                     `;
                 }).join('');
+                wireUploadTypeCheck(container);
             }
 
             // Runs dead last, once every field above (prefill, uploads) has
@@ -3118,6 +3160,10 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
                     alert(`Registration denied! Missing file target object: "${input.getAttribute('data-label')}"`);
                     return;
                 }
+                if (!isAllowedUploadFile(input.files[0])) {
+                    alert(uploadTypeMessage(input.files[0], input.getAttribute('data-label')));
+                    return;
+                }
             }
 
             regBtn.disabled = true;
@@ -3199,7 +3245,8 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
                 const uploadedUrls = [];
                 for (let i = 0; i < fileInputs.length; i++) {
                     const currentFile = fileInputs[i].files[0];
-                    const fileExtension = currentFile.name.split('.').pop();
+                    const nameParts = currentFile.name.split('.');
+                    const fileExtension = nameParts.length > 1 ? nameParts.pop() : (String(currentFile.type).toLowerCase() === 'image/png' ? 'png' : 'jpg');
                     const cleanLabel = fileInputs[i].getAttribute('data-label').replace(/[^a-z0-9]/gi, '_').toLowerCase();
                     const uniqueFileName = `${Date.now()}_${cleanLabel}_${Math.random().toString(36).substring(7)}.${fileExtension}`;
 
