@@ -527,6 +527,33 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
             return [];
         }
         const escapeHtml = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        // Picture files (by the uploaded file's extension) get a preview;
+        // anything else (PDF) stays a "View" link.
+        const IMAGE_FILE_EXT = /\.(jpe?g|png|gif|webp|bmp|avif|heic|heif)$/i;
+        function isImageUrl(url) {
+            try { return IMAGE_FILE_EXT.test(new URL(url, window.location.href).pathname); }
+            catch (e) { return IMAGE_FILE_EXT.test(String(url).split('?')[0]); }
+        }
+        // Full-screen viewer for one picture, on top of the Edit window.
+        // Closes with the X, a click outside the picture, or Esc — the Edit
+        // window underneath stays open.
+        function showImageLightbox(url, label) {
+            const box = document.createElement('div');
+            box.className = 'pe-image-lightbox';
+            box.style.cssText = 'position:fixed; inset:0; z-index:100010; background:rgba(15,23,42,.88); display:flex; flex-direction:column; align-items:center; justify-content:center; padding:60px 16px 20px; box-sizing:border-box; cursor:zoom-out;';
+            box.innerHTML = `
+                <button type="button" class="pe-lightbox-close" aria-label="Close" style="position:absolute; top:12px; right:14px; width:42px; height:42px; border-radius:50%; border:none; background:#fff; color:#0f172a; font-size:24px; font-weight:700; line-height:1; cursor:pointer;">×</button>
+                <img src="${escapeHtml(url)}" alt="${escapeHtml(label)}" style="max-width:100%; max-height:calc(100% - 52px); object-fit:contain; border-radius:8px; box-shadow:0 10px 40px rgba(0,0,0,.5); background:#fff; cursor:default;">
+                <div style="margin-top:12px; display:flex; gap:14px; align-items:center; flex-wrap:wrap; justify-content:center;">
+                    <span style="color:#fff; font-weight:700; font-size:14px;">${escapeHtml(label)}</span>
+                    <a href="${escapeHtml(url)}" target="_blank" rel="noopener" style="color:#a5b4fc; font-size:13px; font-weight:700;">Open in new tab ↗</a>
+                </div>`;
+            const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+            function close() { box.remove(); document.removeEventListener('keydown', onKey, true); }
+            box.addEventListener('click', e => { if (e.target === box || e.target.closest('.pe-lightbox-close')) close(); });
+            document.addEventListener('keydown', onKey, true);
+            document.body.appendChild(box);
+        }
 
         function formatEntryDate(dateStr) {
             return new Date(dateStr + 'T00:00:00').toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
@@ -683,15 +710,21 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
             // this registration has some. Save Changes does not touch them.
             const attachmentUrls = parseJsonList(row.file_urls).filter(u => typeof u === 'string' && u.trim() !== '');
             const attachmentLabels = (row.course_labels || []).filter(l => l && String(l).trim() !== '');
+            const attachmentItems = attachmentUrls.map((url, idx) => ({ url, label: attachmentLabels[idx] || `Attachment #${idx + 1}` }));
+            const fileLinkHtml = a => `<a href="${escapeHtml(a.url)}" target="_blank" rel="noopener" class="btn-view-file" title="${escapeHtml(a.label)}">📄 View ${escapeHtml(a.label)}</a>`;
+            const imageItems = attachmentItems.filter(a => isImageUrl(a.url));
+            const otherItems = attachmentItems.filter(a => !isImageUrl(a.url));
             const attachmentsHtml = (attachmentUrls.length === 0 && attachmentLabels.length === 0) ? '' : `
                 <div style="font-size:12px; font-weight:800; color:#7C3AED; text-transform:uppercase; letter-spacing:.03em; margin:18px 0 8px;">Attachments</div>
-                <div style="margin-bottom:12px; display:flex; flex-direction:column; gap:6px;">
+                <div style="margin-bottom:12px; display:flex; flex-direction:column; gap:8px;">
                     ${attachmentUrls.length === 0
                         ? '<p style="color:#94a3b8; font-size:13px; margin:0;">No files were uploaded with this registration.</p>'
-                        : attachmentUrls.map((url, idx) => {
-                            const label = attachmentLabels[idx] || `Attachment #${idx + 1}`;
-                            return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener" class="btn-view-file" title="${escapeHtml(label)}">📄 View ${escapeHtml(label)}</a>`;
-                        }).join('')}
+                        : `${imageItems.length ? `<div style="display:flex; flex-wrap:wrap; gap:10px;">${imageItems.map(a => `
+                                <button type="button" class="pe-att-thumb" data-url="${escapeHtml(a.url)}" data-label="${escapeHtml(a.label)}" title="Click to see it large" style="width:132px; padding:6px; border:1px solid #e2e8f0; border-radius:10px; background:#f8fafc; cursor:zoom-in; display:flex; flex-direction:column; gap:6px; font-family:inherit;">
+                                    <img src="${escapeHtml(a.url)}" alt="${escapeHtml(a.label)}" style="width:100%; height:110px; object-fit:cover; border-radius:6px; background:#e2e8f0; display:block;">
+                                    <span style="font-size:11.5px; font-weight:700; color:#4f46e5; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:left; width:100%;">${escapeHtml(a.label)}</span>
+                                </button>`).join('')}</div>` : ''}
+                           ${otherItems.map(fileLinkHtml).join('')}`}
                 </div>`;
 
             // Every field on the registration row an admin might need to
@@ -775,6 +808,17 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
                     <div id="pe_log_entries_body"></div>
                 ` : ''}
             `;
+
+            // Attachment previews: click = large view; a picture the browser
+            // can't show (e.g. an iPhone HEIC) falls back to a "View" link.
+            body.querySelectorAll('.pe-att-thumb').forEach(btn => {
+                const a = { url: btn.dataset.url, label: btn.dataset.label };
+                btn.addEventListener('click', () => showImageLightbox(a.url, a.label));
+                const img = btn.querySelector('img');
+                const fallBack = () => { const holder = document.createElement('div'); holder.innerHTML = fileLinkHtml(a); btn.replaceWith(holder.firstElementChild); };
+                img.addEventListener('error', fallBack, { once: true });
+                if (img.complete && img.naturalWidth === 0 && img.getAttribute('src')) fallBack();
+            });
 
             document.getElementById('pe_institution_type').addEventListener('change', (e) => {
                 const isIbraNow = e.target.value === 'Ibra';
