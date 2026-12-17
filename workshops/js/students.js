@@ -217,7 +217,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
                     course_name: targetCourse ? targetCourse.name : 'Deleted Course',
                     attendance_required: !targetCourse || targetCourse.attendance_required !== false,
                     course_date: targetCourse ? targetCourse.course_date : 'N/A',
-                    course_labels: targetCourse && Array.isArray(targetCourse.file_labels) ? targetCourse.file_labels : []
+                    course_labels: targetCourse ? parseJsonList(targetCourse.file_labels) : []
                 };
             });
 
@@ -517,6 +517,17 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
             }
         }
 
+        // file_labels / file_urls are jsonb arrays; older rows may hold the
+        // same list as JSON text. Anything else counts as an empty list.
+        function parseJsonList(value) {
+            if (Array.isArray(value)) return value;
+            if (typeof value === 'string' && value.trim()) {
+                try { const parsed = JSON.parse(value); return Array.isArray(parsed) ? parsed : []; } catch (e) { return []; }
+            }
+            return [];
+        }
+        const escapeHtml = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
         function formatEntryDate(dateStr) {
             return new Date(dateStr + 'T00:00:00').toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
         }
@@ -666,6 +677,23 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
             const isIbra = (row.institution_name_snapshot || '').startsWith('Ibra - ');
             const currentDept = isIbra ? row.institution_name_snapshot.replace('Ibra - ', '') : '';
 
+            // Attachments uploaded with the registration (registrations.file_urls,
+            // in the same order as the activity's non-empty file labels on the
+            // form). Read-only: shown only when the activity asks for files or
+            // this registration has some. Save Changes does not touch them.
+            const attachmentUrls = parseJsonList(row.file_urls).filter(u => typeof u === 'string' && u.trim() !== '');
+            const attachmentLabels = (row.course_labels || []).filter(l => l && String(l).trim() !== '');
+            const attachmentsHtml = (attachmentUrls.length === 0 && attachmentLabels.length === 0) ? '' : `
+                <div style="font-size:12px; font-weight:800; color:#7C3AED; text-transform:uppercase; letter-spacing:.03em; margin:18px 0 8px;">Attachments</div>
+                <div style="margin-bottom:12px; display:flex; flex-direction:column; gap:6px;">
+                    ${attachmentUrls.length === 0
+                        ? '<p style="color:#94a3b8; font-size:13px; margin:0;">No files were uploaded with this registration.</p>'
+                        : attachmentUrls.map((url, idx) => {
+                            const label = attachmentLabels[idx] || `Attachment #${idx + 1}`;
+                            return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener" class="btn-view-file" title="${escapeHtml(label)}">📄 View ${escapeHtml(label)}</a>`;
+                        }).join('')}
+                </div>`;
+
             // Every field on the registration row an admin might need to
             // correct. Job Level / Nationality / etc. are free-typed
             // rather than dropdowns — this table holds registrations
@@ -737,6 +765,8 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
                         <input type="text" id="pe_other_institution" class="cq-answer-input" style="width:100%;" value="${isIbra ? '' : String(row.institution_name_snapshot || '').replace(/"/g, '&quot;')}" placeholder="Institution / health center name">
                     </div>
                 </div>
+
+                ${attachmentsHtml}
 
                 <div style="font-size:12px; font-weight:800; color:#7C3AED; text-transform:uppercase; letter-spacing:.03em; margin:18px 0 8px;">Targeting / Classification Info</div>
                 ${classificationFields.map(fieldRowHtml).join('')}
@@ -1496,4 +1526,3 @@ function escapeLike(value) {
         .trim();
     return cleaned.replace(/[\\%_]/g, (m) => "\\" + m);
 }
-
